@@ -326,6 +326,19 @@ async function main() {
   await (await dpage.$('.lab')).screenshot({ path: labPng });
   await dctx.close();
 
+  console.log('12b. Camera unavailable: help card, retry button, photo fallback');
+  await page.goto(app('2026-11-04', '#scan'));
+  await page.waitForSelector('#cam-retry', { timeout: 15000 });
+  check(!(await page.isHidden('#camerr')) && (await page.isHidden('#scanbox')), 'camera error card shown instead of the black box: ' + (await text('#camerr h2')) + ' / ' + (await text('#camerr-code')));
+  await shot('16-camera-error');
+  await page.click('#cam-retry');
+  await page.waitForSelector('#cam-retry', { timeout: 15000 });
+  check(true, 'TRY CAMERA AGAIN re-runs the camera start');
+  await page.setInputFiles('#photo', labPng);
+  let photoOk = false;
+  try { await page.waitForURL(/#result\/0007$/, { timeout: 15000 }); photoOk = true; } catch (e2) { photoOk = false; }
+  check(photoOk, 'photo of label decoded → #result/0007');
+
   console.log('13. Camera scan through the real scanner (fake camera feed showing label 0007)');
   const y4m = path.join(OUT, 'label-0007.y4m');
   execFileSync('python3', ['-I', path.join(__dirname, 'make_y4m.py'), labPng, y4m]);
@@ -339,6 +352,7 @@ async function main() {
   let scanned = false;
   try { await cpage.waitForURL(/#result\/0007$/, { timeout: 20000 }); scanned = true; } catch (e) { scanned = false; }
   check(scanned, 'QR label decoded by the scanner → #result/0007');
+  check(errors.length === 0, 'no page errors with the live camera');
   if (scanned) {
     await cpage.waitForFunction(() => { const e = document.querySelector('.result .status'); return !!e && e.textContent === 'NOT REGISTERED'; });
     check(true, 'scanned new label shows NOT REGISTERED');

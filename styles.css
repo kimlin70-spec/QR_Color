@@ -116,3 +116,6 @@ label.f { display: block; font-weight: 700; font-size: 16px; margin-bottom: 6px;
 #dev-banner { position: fixed; bottom: 0; left: 0; right: 0; z-index: 50; background: #ff9800; color: #000; padding: 6px; text-align: center; font-weight: 800; font-size: 14px; }
 #toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: #111; color: #fff; padding: 12px 18px; border-radius: 999px; font-weight: 700; z-index: 60; max-width: 92vw; text-align: center; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
 [hidden] { display: none !important; }
+
+.steps { margin: 0; padding-left: 22px; font-size: 16px; }
+.steps li { margin: 6px 0; }
