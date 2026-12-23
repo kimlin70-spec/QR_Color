@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const QR_PREFIX = 'CCI:';
 const ID_DIGITS = 4;
 const DB_NAME = 'cci-db';
@@ -318,6 +318,23 @@ function viewHome() {
 }
 
 /* --- Scan (normal or replace-label mode) --- */
+function cameraHelp(err) {
+  const name = err && err.name ? err.name : String(err && err.message ? err.message : err);
+  if (!window.isSecureContext) return { name, title: 'Camera needs a secure (https) address', steps: ['Open the app in Chrome with the https:// address.'] };
+  if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') {
+    return { name, title: 'Camera permission is blocked', steps: [
+      'Phone Settings → Apps → Chrome → Permissions → Camera → Allow.',
+      'Chrome ⋮ → Settings → Site settings → Camera → remove this site from “Blocked”.',
+      'Come back and tap TRY CAMERA AGAIN.'] };
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') {
+    return { name, title: 'Camera is busy or could not start', steps: ['Close other apps that use the camera, then tap TRY CAMERA AGAIN.'] };
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') {
+    return { name, title: 'No camera found', steps: ['Use TAKE PHOTO OF LABEL or enter the number.'] };
+  }
+  return { name, title: 'Camera not available in this browser', steps: ['Open the app in Chrome (not inside another app), or use TAKE PHOTO OF LABEL.'] };
+}
 function viewScan(mode, refId) {
   const replacing = mode === 'replace' ? refId : null;
   if (replacing && !S.items[replacing]) return go('#home');
@@ -325,8 +342,11 @@ function viewScan(mode, refId) {
     '<div class="screen">' +
     topbar(replacing ? 'Replace label <span class="idsm">' + esc(replacing) + '</span>' : 'Scan', replacing ? '#item/' + esc(replacing) : '#home', 'Cancel') +
     (replacing ? '<div class="notice">Scan a NEW blank label for item ' + esc(replacing) + '. The old label must be destroyed.</div>' : '') +
-    '<div class="scanbox"><video id="video" playsinline muted autoplay></video><div class="guide"></div><div class="scanmsg" id="scanmsg">Point the camera at the QR label</div></div>' +
+    '<div class="scanbox" id="scanbox"><video id="video" playsinline muted autoplay></video><div class="guide"></div><div class="scanmsg" id="scanmsg">Starting camera…</div></div>' +
     '<canvas id="canvas" hidden></canvas>' +
+    '<div class="card" id="camerr" hidden></div>' +
+    '<input type="file" id="photo" accept="image/*" capture="environment" hidden>' +
+    '<button class="btn outline" id="photo-btn" type="button">Take photo of label</button>' +
     '<button class="btn outline" id="manual-btn" type="button">Enter number manually</button>' +
     '<form id="manual" class="card" hidden><label class="f" for="manual-id">Label number</label>' +
     '<div class="row"><input id="manual-id" type="text" inputmode="numeric" autocomplete="off" placeholder="e.g. 0045">' +
@@ -342,17 +362,79 @@ function viewScan(mode, refId) {
     if (!id) return toast('Enter a valid label number');
     onId(id);
   };
-  let lastWarn = 0;
-  Scanner.start($('#video'), $('#canvas'), text => {
+  $('#photo-btn').onclick = () => { Scanner.stop(); $('#photo').click(); };
+  $('#photo').onchange = async e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    toast('Reading photo…');
+    let text = null;
+    try { text = await decodePhoto(f); } catch (err) { console.warn(err); }
+    if (!text) return toast('No QR code found – move closer and try again');
     const id = parseQr(text);
-    if (!id) { if (Date.now() - lastWarn > 1500) { lastWarn = Date.now(); $('#scanmsg').textContent = 'Not a CCI label'; } return false; }
+    if (!id) return toast('Not a CCI label');
     onId(id);
-    return true;
-  }).catch(err => {
-    const m = $('#scanmsg');
-    if (m) m.textContent = 'Camera not available (' + (err && err.name ? err.name : err) + ')';
-    showManual();
-  });
+  };
+  let lastWarn = 0;
+  const startCamera = () => {
+    const box = $('#scanbox'), errBox = $('#camerr');
+    if (!box) return;
+    box.hidden = false; errBox.hidden = true;
+    $('#scanmsg').textContent = 'Starting camera…';
+    const slow = setTimeout(() => { const m = $('#scanmsg'); if (m && m.textContent === 'Starting camera…') m.textContent = 'Waiting for camera permission – tap Allow'; }, 4000);
+    Scanner.start($('#video'), $('#canvas'), text => {
+      const id = parseQr(text);
+      if (!id) { if (Date.now() - lastWarn > 1500) { lastWarn = Date.now(); $('#scanmsg').textContent = 'Not a CCI label'; } return false; }
+      onId(id);
+      return true;
+    }).then(started => {
+      clearTimeout(slow);
+      const m = $('#scanmsg');
+      if (started && m) m.textContent = 'Point the camera at the QR label';
+    }).catch(err => {
+      clearTimeout(slow);
+      console.warn('camera error', err);
+      const eb = $('#camerr');
+      if (!eb) return;
+      const h = cameraHelp(err);
+      $('#scanbox').hidden = true;
+      eb.hidden = false;
+      eb.innerHTML = '<h2>' + esc(h.title) + '</h2><ol class="steps">' + h.steps.map(x => '<li>' + esc(x) + '</li>').join('') + '</ol>' +
+        '<div class="muted" id="camerr-code">Error: ' + esc(h.name) + '</div>' +
+        '<button class="btn primary" id="cam-retry" type="button">TRY CAMERA AGAIN</button>';
+      $('#cam-retry').onclick = startCamera;
+    });
+  };
+  startCamera();
+}
+/* Decode a QR code from a photo file (fallback that needs no camera permission in the browser). */
+async function decodePhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Cannot read image')); i.src = url; });
+    if ('BarcodeDetector' in window) {
+      try {
+        const det = new window.BarcodeDetector({ formats: ['qr_code'] });
+        const codes = await det.detect(img);
+        if (codes.length) return codes[0].rawValue;
+      } catch (e) { /* fall through to jsQR */ }
+    }
+    if (!window.jsQR) return null;
+    const cv = document.createElement('canvas');
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    const longSide = Math.max(img.naturalWidth, img.naturalHeight);
+    for (const target of [1000, 1600, 640, 2400]) {
+      const sc = Math.min(1, target / longSide);
+      const w = Math.max(1, Math.round(img.naturalWidth * sc)), h = Math.max(1, Math.round(img.naturalHeight * sc));
+      cv.width = w; cv.height = h;
+      ctx.drawImage(img, 0, 0, w, h);
+      const d = ctx.getImageData(0, 0, w, h);
+      const code = window.jsQR(d.data, w, h, { inversionAttempts: 'attemptBoth' });
+      if (code && code.data) return code.data;
+      if (sc === 1 && target >= longSide) break;
+    }
+    return null;
+  } finally { URL.revokeObjectURL(url); }
 }
 async function doReplace(oldId, newId) {
   if (!S.items[oldId]) return toast('Item not found');
@@ -766,14 +848,35 @@ function viewSettings() {
 
 /* ---------------------------------------------------------------- scanner */
 const Scanner = {
-  stream: null, timer: null, running: false, detector: null, video: null,
+  stream: null, timer: null, running: false, detector: null, video: null, token: 0,
+  async open() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { const e = new Error('NoCamera'); e.name = 'NoCamera'; throw e; }
+    const tries = [
+      { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      { facingMode: 'environment' },
+      true
+    ];
+    let lastErr = null;
+    for (const video of tries) {
+      try { return await navigator.mediaDevices.getUserMedia({ audio: false, video }); }
+      catch (e) {
+        lastErr = e;
+        // a refused permission will not change with other settings – stop trying
+        if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) break;
+      }
+    }
+    throw lastErr;
+  },
+  /* Resolves true when the camera is running, false when it was cancelled meanwhile. */
   async start(video, canvas, onDecode) {
     this.stop();
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('NoCamera');
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    const token = ++this.token;
+    const stream = await this.open();
+    if (token !== this.token || !document.body.contains(video)) { for (const t of stream.getTracks()) t.stop(); return false; }
     this.stream = stream; this.video = video;
     video.srcObject = stream;
     try { await video.play(); } catch (e) { /* muted + playsinline normally allows autoplay */ }
+    if (token !== this.token) return false;
     this.detector = null;
     if ('BarcodeDetector' in window) {
       try {
@@ -781,11 +884,12 @@ const Scanner = {
         if (f.indexOf('qr_code') >= 0) this.detector = new window.BarcodeDetector({ formats: ['qr_code'] });
       } catch (e) { this.detector = null; }
     }
+    if (token !== this.token) return false;
     this.running = true;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     let lastText = '', lastAt = 0;
     const tick = async () => {
-      if (!this.running) return;
+      if (!this.running || token !== this.token) return;
       try {
         if (video.readyState >= 2 && video.videoWidth) {
           let text = null;
@@ -793,7 +897,7 @@ const Scanner = {
             try { const codes = await this.detector.detect(video); if (codes.length) text = codes[0].rawValue; }
             catch (e) { this.detector = null; }
           }
-          if (!this.detector && window.jsQR) {
+          if (!text && window.jsQR && (!this.detector || (this.frame = (this.frame | 0) + 1) % 5 === 0)) {
             const scale = Math.min(1, 640 / video.videoWidth);
             const w = Math.round(video.videoWidth * scale), h = Math.round(video.videoHeight * scale);
             if (canvas.width !== w) canvas.width = w;
@@ -812,18 +916,26 @@ const Scanner = {
           }
         }
       } catch (e) { console.warn('scan frame error', e); }
-      if (this.running) this.timer = setTimeout(tick, 90);
+      if (this.running && token === this.token) this.timer = setTimeout(tick, 90);
     };
     tick();
+    return true;
   },
   stop() {
+    this.token++;
     this.running = false;
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     if (this.stream) { for (const t of this.stream.getTracks()) t.stop(); this.stream = null; }
     if (this.video) { try { this.video.srcObject = null; } catch (e) { /* ignore */ } this.video = null; }
   }
 };
-document.addEventListener('visibilitychange', () => { if (document.hidden) Scanner.stop(); });
+// Release the camera when the app goes to the background and start it again when it comes back.
+// (Only when it was actually running, so a permission dialog cannot cause a restart loop.)
+let scanPaused = false;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { scanPaused = Scanner.running; Scanner.stop(); }
+  else if (scanPaused && /^#scan/.test(location.hash)) { scanPaused = false; render(); }
+});
 
 /* ----------------------------------------------------------------- router */
 const routes = [

@@ -58,6 +58,8 @@
 
 QR이 안 읽히면 **Enter number manually** 로 라벨의 번호를 입력합니다.
 
+**카메라가 안 켜질 때**: Scan 화면에 원인과 해결 순서가 표시됩니다. 권한이 차단된 경우 폰 설정 → 앱 → Chrome → 권한 → 카메라 → 허용, 그리고 Chrome ⋮ → 설정 → 사이트 설정 → 카메라에서 이 사이트 차단을 풀고 **TRY CAMERA AGAIN** 을 누릅니다. 그래도 안 되면 **Take photo of label** 로 폰 카메라 앱으로 라벨 사진을 찍으면 그 사진에서 QR을 읽습니다 (브라우저 카메라 권한이 필요 없음).
+
 **판정 화면 (스캔 결과)**
 
 | 화면 | 뜻 |
@@ -116,7 +118,7 @@ test/                            Playwright e2e 테스트, PDF 생성 스크립�
 ```
 
 - 로컬 실행: `node test/serve.cjs` → `http://127.0.0.1:8080/`
-- 테스트: `node test/e2e.cjs` (Playwright + Chromium, python3 + openpyxl + Pillow 필요). 등록·점검·판정·분기 전환·라벨 교체·Export·백업/복원·오프라인·실제 QR 디코딩까지 67개 항목을 검사하고 `test-output/` 에 화면 캡처와 파일을 남깁니다.
+- 테스트: `node test/e2e.cjs` (Playwright + Chromium, python3 + openpyxl + Pillow 필요). 등록·점검·판정·분기 전환·라벨 교체·Export·백업/복원·오프라인·실제 QR 디코딩까지 71개 항목을 검사하고 `test-output/` 에 화면 캡처와 파일을 남깁니다.
 - 라벨 PDF 재생성: `node test/make-pdf.cjs 1 500`
 - **테스트용 날짜**: 주소 뒤에 `?today=2027-01-10` 을 붙이면 그 날짜로 분기·판정을 계산합니다 (화면 아래 주황 띠로 표시). 운영 중에는 쓰지 않습니다.
 - 데이터는 IndexedDB(`cci-db`)에 JSON 문서 하나로 저장됩니다. 백업 파일이 곧 그 구조입니다.
